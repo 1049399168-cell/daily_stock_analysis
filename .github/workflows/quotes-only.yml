@@ -13,16 +13,30 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: pip
-      - run: python -m pip install -r requirements.txt
-      - name: Fetch only
+      - name: Index snapshot
         env:
-          STOCK_LIST: ${{ vars.STOCK_LIST || 'sh000001,sh000300,sz399001' }}
           TZ: Asia/Shanghai
-        run: python main.py --stocks "$STOCK_LIST" --dry-run --no-market-review --no-notify
+        run: |
+          python3 - <<'PY'
+          import json,datetime,urllib.request
+          data={}
+          for code,name in [('sh000001','上证指数'),('sh000300','沪深300'),('sz399001','深证成指')]:
+              try:
+                  raw=urllib.request.urlopen('https://qt.gtimg.cn/q='+code,timeout=12).read().decode('gb18030')
+                  a=raw.split('"')[1].split('~')
+                  assert name in a[1] and a[2]==code[2:] and float(a[3])>0 and float(a[4])>0
+                  stamp=datetime.datetime.strptime(a[30],'%Y%m%d%H%M%S')
+                  data[code]=dict(name=name,time=str(stamp),price=float(a[3]),previous=float(a[4]),change_pct=float(a[32]),today=stamp.date()==datetime.date.today())
+                  print(code,data[code])
+              except Exception as e:
+                  print(code,repr(e))
+          with open('quotes.json','w') as f:
+              json.dump(data,f,ensure_ascii=False)
+          if len(data)!=3: raise SystemExit('Incomplete quotes')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-snapshot
+          path: quotes.json
+          retention-days: 7
