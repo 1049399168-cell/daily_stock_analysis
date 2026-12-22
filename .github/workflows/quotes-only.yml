@@ -19,20 +19,50 @@ jobs:
         run: |
           python3 - <<'PY'
           import json,datetime,urllib.request
+          def technical(code,stamp,price):
+              url='https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param='+code+',day,,,200,qfq'
+              obj=json.load(urllib.request.urlopen(url,timeout=12))['data'][code]
+              rows=obj.get('qfqday') or obj['day']
+              dates=[r[0] for r in rows]
+              assert len(rows)>=60 and dates==sorted(set(dates))
+              assert dates[-1]==stamp.date().isoformat(),dates[-1]
+              c,h,l=([float(r[j]) for r in rows] for j in (2,3,4))
+              assert abs(c[-1]-price)<0.011,(c[-1],price)
+              k=d=50.
+              fast=slow=c[0]
+              dea=0.
+              for i,x in enumerate(c):
+                  fast+=(x-fast)*2/13
+                  slow+=(x-slow)*2/27
+                  dif=fast-slow
+                  dea+=(dif-dea)*.2
+                  if i>=8:
+                      hi=max(h[i-8:i+1])
+                      lo=min(l[i-8:i+1])
+                      rsv=100*(x-lo)/(hi-lo) if hi>lo else 50.
+                      prev=k-d
+                      k=(2*k+rsv)/3
+                      d=(2*d+k)/3
+              out={f'MA{n}':round(sum(c[-n:])/n,3) for n in (5,10,20,30)}
+              out.update(K=round(k,2),D=round(d,2),J=round(3*k-2*d,2),DIF=round(dif,4),DEA=round(dea,4),MACD=round(2*(dif-dea),4),cross='up' if prev<=0 and k>d else 'down' if prev>=0 and k<d else 'none')
+              return out
+          stocks={'sh600570':'恒生电子','sz002475':'立讯精密','sh603259':'药明康德','sh600036':'招商银行'}
           data={}
-          for code,name in [('sh000001','上证指数'),('sh000300','沪深300'),('sz399001','深证成指')]:
+          for code,name in [('sh000001','上证指数'),('sh000300','沪深300'),('sz399001','深证成指'),*stocks.items()]:
               try:
                   raw=urllib.request.urlopen('https://qt.gtimg.cn/q='+code,timeout=12).read().decode('gb18030')
                   a=raw.split('"')[1].split('~')
                   assert name in a[1] and a[2]==code[2:] and float(a[3])>0 and float(a[4])>0
                   stamp=datetime.datetime.strptime(a[30],'%Y%m%d%H%M%S')
                   data[code]=dict(name=name,time=str(stamp),price=float(a[3]),previous=float(a[4]),change_pct=float(a[32]),today=stamp.date()==datetime.date.today())
-                  print(code,data[code])
+                  if code in stocks:
+                      data[code].update(technical(code,stamp,float(a[3])))
               except Exception as e:
                   print(code,repr(e))
+          print('MARKET_JSON',json.dumps(data,ensure_ascii=False))
           with open('quotes.json','w') as f:
               json.dump(data,f,ensure_ascii=False)
-          if len(data)!=3: raise SystemExit('Incomplete quotes')
+          if len(data)!=7 or any("K" not in data[c] for c in stocks): raise SystemExit('Incomplete quotes')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
