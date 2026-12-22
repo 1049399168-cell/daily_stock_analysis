@@ -1,0 +1,28 @@
+name: A股行情采集（无模型）
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/quotes-only.yml']
+    branches: [main]
+  schedule:
+    - cron: '17 2,6,8 * * 1-5'
+permissions:
+  contents: read
+jobs:
+  quotes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Fetch only
+        env:
+          STOCK_LIST: ${{ vars.STOCK_LIST || 'sh000001,sh000300,sz399001' }}
+          TZ: Asia/Shanghai
+        run: python main.py --stocks "$STOCK_LIST" --dry-run --no-market-review --no-notify
